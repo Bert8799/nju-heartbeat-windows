@@ -1,154 +1,37 @@
-# nju-heartbeat
+# NJU Heartbeat for Windows
 
-南京大学校园网心跳登录守护程序。自动检测网络连通状态，发现被拦截到统一认证页面时自动凭据登录，保持网络持续在线。
+南京大学校园网自动登录工具。单个 EXE 常驻 Windows 系统托盘，定期检测网络，遇到校园网认证页时自动登录。支持 Windows 10/11 x64，无需管理员权限。
 
-## 目录结构
+## 快速开始
 
-```
-nju-heartbeat/
-├── .gitignore             # Git 忽略规则
-├── LICENSE
-├── EncryptedToken         # 加密存储的凭据文件（自动生成）
-├── nju-heartbeat.py       # Python 版（零第三方依赖，仅需 Python 3.6+）
-├── nju-heartbeat.exe      # Go 编译产物
-└── src/
-    ├── main.go            # Go 源码入口
-    ├── go.mod
-    └── crypto/
-        └── crypto.go      # AES-256-GCM + PBKDF2 凭据加解密
-```
+1. 把 `nju-heartbeat.exe` 放到固定目录，双击运行。程序直接进入托盘，不弹出终端。
+2. 右键点击通知区域的紫色信号猫，选择「账号设置」，输入学号和统一认证密码。保存后立即检测。
+3. 如需登录 Windows 后自动运行，勾选「开机自启」。移动 EXE 后请重新勾选。
 
-## 使用方式
+## 托盘状态
 
-项目分为 Python 版（单文件，无依赖）和 Go 版（单可执行文件，无需 Python 环境），两个版本的功能完全相同且登录凭据可以互通。
-
-### Python 版
-
-Python 3.6+ 即可运行，无需安装任何第三方库。
-
-#### 首次使用
-
-```bash
-python nju-heartbeat.py
-```
-
-按提示输入：
-1. **学号**（统一身份认证账号）
-2. **统一认证密码**
-3. **本地加密密码** — 用于加密保存凭据，每次启动需输入
-
-凭据加密保存在 `EncryptedToken` 文件中。
-
-#### 日常运行
-
-```bash
-python nju-heartbeat.py [-t 秒数] [-s] [-a]
-```
-
-- 默认每 **120 秒**检测一次网络连通性
-- 可通过 `-t` 参数自定义检测间隔（单位：秒），例如 `-t 60` 为每分钟检测一次
-- `-s` 静默模式：心跳连通成功时不打印日志（也不打印时间戳）
-- `-a` 持续模式：DNS / HTTP 连续失败达到上限时不退出，重置计数器继续下一轮
-
-### Go 版
-
-下载 [Release](https://github.com/m0okra/nju-heartbeat/releases) 中的二进制可执行文件或者自行编译。
-
-Go 版的使用方法与 Python 版完全相同。
-
-#### 首次使用
-
-```bash
-nju-heartbeat.exe
-```
-
-#### 日常运行
-
-```bash
-nju-heartbeat.exe [-t 秒数] [-s] [-a]
-```
-
-#### 编译
-
-如果当前系统所需的版本不在 [Release](https://github.com/m0okra/nju-heartbeat/releases) 中，可以从源码自行编译：
-
-- 需要 Go ≥ 1.25
-- 在 `src/` 目录下执行：
-
-```bash
-go build -o ../nju-heartbeat.exe .
-```
-
-产物 `nju-heartbeat.exe` 位于项目根目录。
-
-### 命令行参数
-
-| 参数 | 默认值 | 说明 |
-|------|--------|------|
-| `-t` | `120` | 心跳检测间隔（秒）|
-| `-s` | `false` | 静默模式：心跳连通成功时不打印日志（也不打印时间戳）|
-| `-a` | `false` | 持续模式：DNS / HTTP 连续失败或登录失败达到上限时不退出，重置计数器后继续下一轮|
-
-## 工作原理简述
-
-### 工作流程
-
-程序每 N 秒（默认 120）检测一次网络连通性：
-
-1. **DNS 检测** — 解析 `www.baidu.com`，连续 3 次失败则退出（持续模式 `-a` 下重置计数器继续下一轮）
-2. **HTTP 检测** — 请求 `http://www.baidu.com/`：
-   - 收到百度内容 → 网络已连通，继续等待下一轮
-   - 收到南大认证页面（`p.nju.edu.cn` + `Authentication is required`）→ 自动登录
-   - 收到异常响应或请求失败 → 计数 +1，连续 3 次失败才退出（容忍网络抖动；持续模式 `-a` 下重置计数器继续下一轮）
-
-检测到认证页面时自动执行登录，登录后最多重检 3 次（间隔 5 秒），确认网络连通后才认为登录成功。
-
-- 一般模式（无 `-a`）：
-
-```
-程序启动──→ DNS 检测 ←── 失败 → 连续 3 次？──→ 退出
-               │ 成功
-               ▼
-           HTTP 检测 ────────────────连通 → 等待下一轮
-               │                               ↑
-               ▼                               │
-        ┌──────┴──────┐                        │
-        │             │                        │
-    认证页面       异常/未知 ──→ 连续 3 次？──→ 退出
-        │
-        ▼
-    登录请求 ──→ 失败 → 退出
-        │ 成功
-        ▼
-    重检测网络 (最多 3 次, 间隔 5s) ──→ 连通 → ✓ 登录成功
-        │ 全部失败
-        ▼
-    提示余额不足，退出
-```
-
-- 持续模式（`-a`）：上述流程中所有 → 退出 的路径均改为 → 重置计数器继续下一轮，程序永不退出。
-
-### 容错机制
-
-- **DNS 连续失败上限**：3 次（应对 DNS 服务器暂时不可用）
-- **HTTP 异常连续失败上限**：3 次（应对临时网络抖动）
-- **登录后重检次数**：最多 3 次，间隔 5 秒（Portal 认证生效可能延迟）
-- 计数器在检测到连通或认证页面成功登录后归零
-- **持续模式**（`-a`）：所有失败上限到达后不退出，重置计数器继续下一轮；登录请求 HTTP 错误也不退出
-
-### 脱敏处理
-
-登录响应的 JSON 输出时自动脱敏敏感字段：
-
-| 字段 | 脱敏方式 |
+| 图标 | 状态 |
 |---|---|
-| `acctsessionid` | 全部替换为 `*****` |
-| `mac` | 保留前 5 字符，其余掩码为 `:**:**:**:**` |
-| `fullname` | 仅显示姓氏，如 `张**` |
-| `username` | 保留前 3 字符，如 `221*****` |
-| `user_ipv4` | 仅显示前两段，如 `10.10.***.***` |
-| `user_ipv6` | 全部替换为 `*****` |
+| <img src="assets/svg/heartbeat.svg" width="24" alt="紫色"> | 尚未配置账号 |
+| <img src="assets/svg/online.svg" width="24" alt="绿色"> | 网络正常，悬停查看延迟 |
+| <img src="assets/svg/connecting.svg" width="24" alt="黄色"> | 正在检测、登录或等待网络恢复 |
+| <img src="assets/svg/error.svg" width="24" alt="红色"> | 网络或认证异常，请查看运行日志 |
+| <img src="assets/svg/paused.svg" width="24" alt="灰色"> | 监控已暂停 |
 
-## 许可证
+默认每 120 秒检测一次。托盘菜单可以调整间隔、立即检测、暂停监控或查看实时日志。详见[重连测试、指标说明与本地数据](docs/monitoring.md)。
 
-本项目使用 MIT 许可证。
+## 构建
+
+需要 Go 1.25 或更高版本。在项目根目录运行以下命令，生成 `dist/nju-heartbeat.exe`。
+
+```bash
+./build.sh
+```
+
+源码位于 [cmd/nju-heartbeat](cmd/nju-heartbeat)，图标与资源定义位于 [assets](assets)。[更新 Windows 资源](assets/README.md)时才需要 LLVM。
+
+## 致谢与许可
+
+基于 [m0okra/nju-heartbeat](https://github.com/m0okra/nju-heartbeat) 开发，感谢原作者 Mystery Okra。
+
+[MIT 许可证](LICENSE) · [Go 及 x/sys 许可](LICENSE-Go)

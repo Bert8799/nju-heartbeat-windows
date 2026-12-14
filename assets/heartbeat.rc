@@ -1,0 +1,7 @@
+101 ICON "assets/ico/heartbeat.ico"
+102 ICON "assets/ico/online.ico"
+103 ICON "assets/ico/connecting.ico"
+104 ICON "assets/ico/error.ico"
+105 ICON "assets/ico/paused.ico"
+201 RCDATA "LICENSE"
+202 RCDATA "LICENSE-Go"
